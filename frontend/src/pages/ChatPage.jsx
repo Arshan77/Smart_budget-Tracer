@@ -35,6 +35,7 @@ const ChatPage = () => {
   const [input, setInput] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isThinking, setIsThinking] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [showSettings, setShowSettings] = useState(false);
   const [voicesOption, setVoicesOption] = useState([]);
@@ -205,11 +206,13 @@ const ChatPage = () => {
     
     if (isListening) recognitionRef.current?.stop();
 
+    setIsThinking(true);
+
     try {
       const systemPrompt = getFinanceContextStr();
       const prompt = `System Instructions Context: ${systemPrompt}\n\nUser Question: ${textToSend}`;
 
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`, {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:streamGenerateContent?key=${apiKey}&alt=sse`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -217,17 +220,58 @@ const ChatPage = () => {
         })
       });
 
-      const data = await response.json();
-      
-      if (data.error) throw new Error(data.error.message);
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error?.message || "Failed to connect to API");
+      }
 
-      const botText = data.candidates[0].content.parts[0].text;
+      setIsThinking(false);
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let botText = "";
+      let buffer = "";
       
-      setMessagesForCurrentSession(prev => [...prev, { role: 'model', text: botText }]);
+      // Initialize an empty message bubble for the stream
+      setMessagesForCurrentSession(prev => [...prev, { role: 'model', text: '' }]);
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        
+        const lines = buffer.split('\n');
+        buffer = lines.pop(); // keep last incomplete line
+        
+        for (const line of lines) {
+           if (line.trim().startsWith('data: ')) {
+               const dataStr = line.replace('data: ', '').trim();
+               if (!dataStr || dataStr === '[DONE]') continue;
+               try {
+                  const data = JSON.parse(dataStr);
+                  if (data.candidates && data.candidates[0] && data.candidates[0].content) {
+                     const textPart = data.candidates[0].content.parts[0].text;
+                     if (textPart) {
+                        botText += textPart;
+                        // Target the very last message in the list
+                        setMessagesForCurrentSession(prev => {
+                           const newMsgs = [...prev];
+                           newMsgs[newMsgs.length - 1].text = botText;
+                           return newMsgs;
+                        });
+                     }
+                  }
+               } catch (e) {
+                 // ignore malformed chunks during streaming
+               }
+           }
+        }
+      }
       speakText(botText); 
 
     } catch (error) {
       console.error(error);
+      setIsThinking(false);
       setMessagesForCurrentSession(prev => [...prev, { role: 'model', text: `Error: ${error.message}` }]);
     }
   };
@@ -400,6 +444,20 @@ const ChatPage = () => {
                     {m.text}
                   </div>
                 ))}
+                {isThinking && (
+                  <div style={{
+                    alignSelf: 'flex-start',
+                    background: 'var(--bg-dark)',
+                    padding: '1rem 1.5rem', borderRadius: '16px',
+                    borderBottomLeftRadius: '4px',
+                    boxShadow: '0 4px 15px rgba(0,0,0,0.1)',
+                    display: 'inline-flex'
+                  }}>
+                    <div className="typing-dots">
+                      <span></span><span></span><span></span>
+                    </div>
+                  </div>
+                )}
                 {isSpeaking && <div className="text-muted" style={{ fontSize: '0.9rem', fontStyle: 'italic', animation: 'fadeIn 1s infinite alternate' }}>Assistant is speaking softly...</div>}
                 <div ref={messagesEndRef} />
               </div>

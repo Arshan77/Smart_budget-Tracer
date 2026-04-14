@@ -1,6 +1,6 @@
-import { useContext, useMemo } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
-import { TrendingUp, TrendingDown, IndianRupee } from 'lucide-react';
+import { TrendingUp, TrendingDown, IndianRupee, Calendar } from 'lucide-react';
 import { BudgetContext } from '../context/BudgetContext';
 
 const COLORS = ['#8b5cf6', '#ec4899', '#3b82f6', '#10b981', '#f59e0b', '#14b8a6', '#ef4444'];
@@ -15,32 +15,62 @@ const formatRupees = (value) => {
 const Dashboard = () => {
   const { transactions, savingsGoals = [] } = useContext(BudgetContext);
 
+  const [filterType, setFilterType] = useState('last-month'); // 'last-month', 'all-time', 'custom'
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
+
   const { totalBalance, monthlyIncome, monthlyExpenses, chartData, pieData, monthsActive } = useMemo(() => {
-    let income = 0;
-    let expenses = 0;
+    let allTimeIncome = 0;
+    let allTimeExpenses = 0;
+
+    let periodIncome = 0;
+    let periodExpenses = 0;
     const categoryTotals = {};
     const dailyTotals = {};
 
+    const today = new Date();
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(today.getDate() - 30);
+
+    const customStart = customStartDate ? new Date(customStartDate) : new Date(0);
+    const customEnd = customEndDate ? new Date(customEndDate) : new Date();
+    customEnd.setHours(23, 59, 59, 999);
+
     transactions.forEach(t => {
-      // Calculate Summaries
-      if (t.type === 'income') income += t.amount;
-      if (t.type === 'expense') {
-        expenses += t.amount;
-        
-        // Calculate category breakdowns for pie chart (expenses only)
-        if (!categoryTotals[t.category]) categoryTotals[t.category] = 0;
-        categoryTotals[t.category] += t.amount;
+      const tDate = new Date(t.date);
+      
+      // Calculate all-time summaries for total balance
+      if (t.type === 'income') allTimeIncome += t.amount;
+      if (t.type === 'expense') allTimeExpenses += t.amount;
+
+      // Determine if transaction is within the selected period
+      let inPeriod = false;
+      if (filterType === 'all-time') {
+        inPeriod = true;
+      } else if (filterType === 'last-month') {
+        inPeriod = tDate >= thirtyDaysAgo && tDate <= today;
+      } else if (filterType === 'custom') {
+        inPeriod = tDate >= customStart && tDate <= customEnd;
       }
 
-      // Calculate daily trends for Area chart
-      const dateStr = new Date(t.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-      if (!dailyTotals[dateStr]) dailyTotals[dateStr] = { name: dateStr, expenses: 0, income: 0, rawDate: new Date(t.date) };
-      
-      if (t.type === 'expense') dailyTotals[dateStr].expenses += t.amount;
-      if (t.type === 'income') dailyTotals[dateStr].income += t.amount;
+      if (inPeriod) {
+        if (t.type === 'income') periodIncome += t.amount;
+        if (t.type === 'expense') {
+          periodExpenses += t.amount;
+          
+          if (!categoryTotals[t.category]) categoryTotals[t.category] = 0;
+          categoryTotals[t.category] += t.amount;
+        }
+
+        const dateStr = tDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+        if (!dailyTotals[dateStr]) dailyTotals[dateStr] = { name: dateStr, expenses: 0, income: 0, rawDate: tDate };
+        
+        if (t.type === 'expense') dailyTotals[dateStr].expenses += t.amount;
+        if (t.type === 'income') dailyTotals[dateStr].income += t.amount;
+      }
     });
 
-    const balance = income - expenses;
+    const balance = allTimeIncome - allTimeExpenses;
     
     // Sort Area Chart Data chronologically instead of randomly
     const formattedChartData = Object.values(dailyTotals).sort((a, b) => a.rawDate - b.rawDate);
@@ -53,13 +83,13 @@ const Dashboard = () => {
 
     return {
       totalBalance: balance,
-      monthlyIncome: income,
-      monthlyExpenses: expenses,
+      monthlyIncome: periodIncome,
+      monthlyExpenses: periodExpenses,
       chartData: formattedChartData,
       pieData: formattedPieData,
       monthsActive: Object.keys(dailyTotals).length > 30 ? Math.ceil(Object.keys(dailyTotals).length / 30) : 1
     };
-  }, [transactions]);
+  }, [transactions, filterType, customStartDate, customEndDate]);
 
   // Smart Insight Logic (Dynamic Progress-based)
   // Let's pick the goal with the highest progress
@@ -103,6 +133,48 @@ const Dashboard = () => {
           {insightMessage}
         </div>
       )}
+      {/* Date Filter Controls */}
+      <div className="glass" style={{ marginBottom: '1.5rem', padding: '1rem 1.5rem', display: 'flex', alignItems: 'center', gap: '1.5rem', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <Calendar size={20} color="var(--accent-primary)" />
+          <span style={{ fontWeight: 500 }}>Select Range:</span>
+          <select 
+            value={filterType}
+            onChange={(e) => setFilterType(e.target.value)}
+            className="input-field"
+            style={{ padding: '0.4rem 0.75rem', width: 'auto', cursor: 'pointer' }}
+          >
+            <option value="last-month">Last Month (30 Days)</option>
+            <option value="all-time">All Time</option>
+            <option value="custom">Custom Date Range</option>
+          </select>
+        </div>
+
+        {filterType === 'custom' && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span className="text-muted" style={{ fontSize: '0.9rem' }}>From:</span>
+              <input 
+                type="date" 
+                value={customStartDate}
+                onChange={(e) => setCustomStartDate(e.target.value)}
+                className="input-field"
+                style={{ padding: '0.4rem 0.75rem', width: 'auto', cursor: 'pointer' }}
+              />
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span className="text-muted" style={{ fontSize: '0.9rem' }}>To:</span>
+              <input 
+                type="date" 
+                value={customEndDate}
+                onChange={(e) => setCustomEndDate(e.target.value)}
+                className="input-field"
+                style={{ padding: '0.4rem 0.75rem', width: 'auto', cursor: 'pointer' }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Stat Cards */}
       <div className="card-grid">
