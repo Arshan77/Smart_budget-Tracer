@@ -9,7 +9,7 @@ const router = express.Router();
 router.use(authenticate);
 
 // The Gemini key stays on the server. The browser never sees it.
-const MODEL = 'gemini-2.0-flash';
+const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 
 async function buildContext(userId) {
   const [user, txs, budgets, goals] = await Promise.all([
