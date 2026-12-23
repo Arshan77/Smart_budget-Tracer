@@ -1,13 +1,13 @@
-// SmartSaver 2.0 — data model
-// Local dev uses SQLite (file:./dev.db). Production: set provider to "postgresql"
-// and point DATABASE_URL at your managed database, then `prisma migrate deploy`.
+// SmartSaver 2.0 — data model (PostgreSQL, used in production on Vercel).
+// Local development uses schema.sqlite.prisma (same models, SQLite).
+// Keep both files in sync when changing a model.
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 

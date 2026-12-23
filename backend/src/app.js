@@ -1,4 +1,5 @@
 require('dotenv').config();
+const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
@@ -29,12 +30,20 @@ app.use(helmet({
   crossOriginResourcePolicy: { policy: 'same-site' },
 }));
 
-app.use(cors({
-  origin(origin, cb) {
-    if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
-    return cb(new HttpError(403, 'Origin not allowed'));
-  },
-  credentials: true,
+// Allow configured origins, plus same-origin requests (the SPA served from the same host,
+// or behind Vercel's rewrite where the public host arrives as x-forwarded-host).
+const sameOrigin = (req, origin) => {
+  try {
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    return !!host && new URL(origin).host === host;
+  } catch { return false; }
+};
+app.use(cors((req, cb) => {
+  const origin = req.headers.origin;
+  if (!origin || allowedOrigins.includes(origin) || sameOrigin(req, origin)) {
+    return cb(null, { origin: true, credentials: true });
+  }
+  return cb(new HttpError(403, 'Origin not allowed'));
 }));
 app.use(express.json({ limit: '32kb' }));
 app.use(cookieParser());
@@ -50,13 +59,22 @@ app.use('/api/chat', aiLimiter);
 // Health (no auth)
 app.get('/api/health', (req, res) => res.json({ ok: true, uptime: Math.round(process.uptime()) }));
 
-app.use('/api/auth', require('./routes/auth'));
-app.use('/api/transactions', require('./routes/transactions'));
-app.use('/api/budgets', require('./routes/budgets'));
-app.use('/api/savings', require('./routes/savings'));
-app.use('/api/summary', require('./routes/summary'));
-app.use('/api/chat', require('./routes/chat'));
-app.use('/api/admin', require('./routes/admin'));
+const mount = (prefix, mod) => {
+  const router = typeof mod === 'function' ? mod : mod?.default;
+  if (typeof router !== 'function') {
+    const info = mod && typeof mod === 'object' ? { keys: Object.keys(mod), def: typeof mod.default } : { type: typeof mod };
+    console.error('[mount failed]', prefix, JSON.stringify(info));
+    throw new Error(`Route handler for ${prefix} is not a function`);
+  }
+  app.use(prefix, router);
+};
+mount('/api/auth', require('./routes/auth'));
+mount('/api/transactions', require('./routes/transactions'));
+mount('/api/budgets', require('./routes/budgets'));
+mount('/api/savings', require('./routes/savings'));
+mount('/api/summary', require('./routes/summary'));
+mount('/api/chat', require('./routes/chat'));
+mount('/api/admin', require('./routes/admin'));
 app.get('/api/announcements/active', async (req, res, next) => {
   try {
     const { prisma } = require('./lib/db');
@@ -65,9 +83,9 @@ app.get('/api/announcements/active', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-// Serve the built SPA in production
-if (isProd) {
-  const dist = path.resolve(__dirname, '../../frontend/dist');
+// Serve the built SPA in production (single-container deploys). On Vercel the frontend is its own service.
+const dist = path.resolve(__dirname, '../../frontend/dist');
+if (isProd && fs.existsSync(path.join(dist, 'index.html'))) {
   app.use(express.static(dist, { index: false, maxAge: '1y', setHeaders: (res, p) => { if (p.endsWith('index.html')) res.setHeader('Cache-Control', 'no-store'); } }));
   app.get(/^(?!\/api).*/, (req, res) => res.sendFile(path.join(dist, 'index.html')));
 }

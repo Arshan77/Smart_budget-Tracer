@@ -16,7 +16,7 @@ if (!process.env.JWT_ACCESS_SECRET || process.env.JWT_ACCESS_SECRET.length < 32)
 if (process.env.SMARTSAVER_TEST_BOOTSTRAP !== '1') {
   // bootstrap DB synchronously in a child, then re-run this file with the flag
   fs.rmSync(TEST_DB, { force: true });
-  execSync('npx prisma db push --skip-generate', { cwd: path.resolve(__dirname, '..'), env: process.env, stdio: 'pipe' });
+  execSync('npx prisma db push --schema prisma/schema.sqlite.prisma --skip-generate', { cwd: path.resolve(__dirname, '..'), env: process.env, stdio: 'pipe' });
   const r = require('child_process').spawnSync(process.execPath, ['--test-concurrency=1', __filename], { env: { ...process.env, SMARTSAVER_TEST_BOOTSTRAP: '1' }, stdio: 'inherit' });
   process.exit(r.status ?? 1);
 }

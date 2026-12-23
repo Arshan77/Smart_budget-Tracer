@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
-import { Download, Plus, Megaphone, TrendingUp, TrendingDown, PiggyBank, Sparkles, ArrowRight, Calendar, Menu, Utensils } from 'lucide-react';
+import { Download, Plus, Megaphone, TrendingUp, TrendingDown, PiggyBank, Sparkles, ArrowRight, Calendar, Utensils } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { fmtINR, fmtDate } from '../lib/format';

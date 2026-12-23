@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { Plus, Trash2, Send, Bot, User, MessageSquare, ShieldCheck, Sparkles } from 'lucide-react';
+import { Plus, Trash2, Send, Bot, User, MessageSquare, ShieldCheck } from 'lucide-react';
 import { api, streamChat } from '../lib/api';
 import { Tile, useToast } from '../components/ui';
 

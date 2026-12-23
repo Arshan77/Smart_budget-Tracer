@@ -15,3 +15,7 @@ backend/*.log
 # demo recording scratch
 docs/.chrome-profile/
 docs/frames/
+
+# vercel / local env files (includes .env.local created by `vercel link`)
+.vercel
+.env*

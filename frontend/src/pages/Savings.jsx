@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Plus, Trash2, PiggyBank, ArrowUpCircle, ArrowDownCircle, Check, AlertTriangle, X } from 'lucide-react';
+import { Plus, Trash2, PiggyBank, ArrowUpCircle, Check, AlertTriangle, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { fmtINR, fmtDate, toDateInput } from '../lib/format';
 import { GOAL_ICONS, getGoalIcon } from '../lib/goalIcons';

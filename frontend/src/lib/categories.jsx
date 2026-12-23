@@ -25,16 +25,3 @@ export const CATEGORY_CHART_COLORS = ['#D98327', '#4A943E', '#186049', '#ECE8AF'
 const LOOKUP = Object.fromEntries([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES].map((c) => [c.slug, c]));
 
 export const getCategory = (slug) => LOOKUP[slug] || { slug: slug || 'other', label: (slug || 'Other').replace(/-/g, ' '), icon: Package, tone: 'forest' };
-
-/** Normalize a legacy localStorage category like "🍔 Food" to its slug. */
-export function legacyCategoryToSlug(raw) {
-  const s = String(raw || '').toLowerCase();
-  const map = [
-    ['food', 'food'], ['housing', 'housing'], ['rent', 'housing'], ['transport', 'transport'],
-    ['entertainment', 'entertainment'], ['utilities', 'utilities'], ['general', 'general'],
-    ['salary', 'salary'], ['investment', 'investment'], ['business', 'business'],
-    ['gift', 'gift'], ['other income', 'other-income'], ['other-income', 'other-income'],
-  ];
-  for (const [needle, slug] of map) if (s.includes(needle)) return slug;
-  return 'other';
-}

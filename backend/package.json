@@ -7,10 +7,12 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "db:push": "prisma db push",
-    "db:generate": "prisma generate",
+    "build": "prisma generate --schema prisma/schema.prisma && prisma db push --schema prisma/schema.prisma --skip-generate",
+    "db:push": "prisma db push --schema prisma/schema.sqlite.prisma",
+    "db:generate": "prisma generate --schema prisma/schema.sqlite.prisma",
     "seed:admin": "node scripts/seed-admin.js",
-    "test": "node --test --test-concurrency=1 tests/math.test.js tests/api.test.js"
+    "test": "node --test --test-concurrency=1 tests/math.test.js tests/api.test.js",
+    "db:deploy": "prisma db push --schema prisma/schema.prisma --skip-generate"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",

@@ -1,17 +1,18 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AdminAuthProvider, useAdminAuth } from './context/AdminAuthContext';
 import { ToastProvider } from './components/ui';
 import Layout from './components/Layout';
-import Login from './pages/Login';
-import Dashboard from './pages/Dashboard';
-import Transactions from './pages/Transactions';
-import Budgets from './pages/Budgets';
-import Savings from './pages/Savings';
-import ChatPage from './pages/ChatPage';
-import Settings from './pages/Settings';
-import AdminLogin from './pages/AdminLogin';
-import AdminDashboard from './pages/AdminDashboard';
+const Login = lazy(() => import('./pages/Login'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Transactions = lazy(() => import('./pages/Transactions'));
+const Budgets = lazy(() => import('./pages/Budgets'));
+const Savings = lazy(() => import('./pages/Savings'));
+const ChatPage = lazy(() => import('./pages/ChatPage'));
+const Settings = lazy(() => import('./pages/Settings'));
+const AdminLogin = lazy(() => import('./pages/AdminLogin'));
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 
 const Blocker = ({ text }) => <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', color: 'var(--ink-2)', fontFamily: 'var(--mono)', fontSize: 12 }}>{text}</div>;
 
@@ -43,6 +44,7 @@ export default function App() {
       <BrowserRouter>
         <AuthProvider>
           <AdminAuthProvider>
+            <Suspense fallback={<Blocker text="Loading…" />}>
             <Routes>
               <Route element={<PublicOnly />}>
                 <Route path="/" element={<Login />} />
@@ -63,6 +65,7 @@ export default function App() {
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            </Suspense>
           </AdminAuthProvider>
         </AuthProvider>
       </BrowserRouter>

@@ -1,5 +1,7 @@
 # SmartSaver
 
+Live demo: **https://smartsaver-nine.vercel.app** (admin panel at `/admin`)
+
 A personal finance app — track income and expenses, set monthly budgets, save towards goals, and talk to an AI assistant about your spending. There's also an admin panel for managing users.
 
 ## Demo video
@@ -56,13 +58,11 @@ cd frontend && npm run lint
 
 ## Deploying
 
-The repo has a `Dockerfile` and `docker-compose.yml` at the root that build the frontend and serve everything from one Express server. Put the secrets in a root `.env` file and run:
+The repo is set up for [Vercel](https://vercel.com) with a Neon Postgres database. `vercel.json` defines two services: `frontend/` (Vite) and `backend/` (Express). The backend's build runs Prisma generate and `prisma db push` against `DATABASE_URL`, so the schema is applied on deploy.
 
-```bash
-docker compose up -d --build
-```
+Required environment variables (production): `DATABASE_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `CORS_ORIGIN` (the public URL), optional `GEMINI_API_KEY`. Create the admin once with `ADMIN_EMAIL` / `ADMIN_PASSWORD` running `npm run seed:admin` against the production database.
 
-For production, set `NODE_ENV=production`, use HTTPS, and switch Prisma to PostgreSQL (change the provider in `backend/prisma/schema.prisma` and set `DATABASE_URL`). SQLite is only used for local development.
+The repo also has a `Dockerfile` and `docker-compose.yml` for a single-container deploy (Express serves the built SPA). Set `NODE_ENV=production`, use HTTPS, and give it a Postgres `DATABASE_URL`. SQLite is only used for local development (`backend/prisma/schema.sqlite.prisma`).
 
 ## Notes
 
