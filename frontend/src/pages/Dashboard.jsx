@@ -1,308 +1,247 @@
-import { useContext, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
-import { TrendingUp, TrendingDown, IndianRupee, Calendar } from 'lucide-react';
-import { BudgetContext } from '../context/BudgetContext';
+import { Download, Plus, Megaphone, TrendingUp, TrendingDown, PiggyBank, Sparkles, ArrowRight, Calendar, Menu, Utensils } from 'lucide-react';
+import { api } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
+import { fmtINR, fmtDate } from '../lib/format';
+import { getCategory, CATEGORY_CHART_COLORS } from '../lib/categories';
+import { Ring, Tile, Empty } from '../components/ui';
 
-const COLORS = ['#8b5cf6', '#ec4899', '#3b82f6', '#10b981', '#f59e0b', '#14b8a6', '#ef4444'];
-
-const formatRupees = (value) => {
-  return value.toLocaleString('en-IN', {
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 2
-  });
+const greeting = () => {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 };
 
 const Dashboard = () => {
-  const { transactions, savingsGoals = [] } = useContext(BudgetContext);
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const [summary, setSummary] = useState(null);
+  const [recent, setRecent] = useState([]);
+  const [announcement, setAnnouncement] = useState(null);
+  const [error, setError] = useState('');
+  const [range, setRange] = useState('30d');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
 
-  const [filterType, setFilterType] = useState('last-month'); // 'last-month', 'all-time', 'custom'
-  const [customStartDate, setCustomStartDate] = useState('');
-  const [customEndDate, setCustomEndDate] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    const qs = new URLSearchParams({ range });
+    if (range === 'custom') { if (from) qs.set('from', from); if (to) qs.set('to', to); }
+    Promise.all([api.get(`/summary?${qs}`), api.get('/transactions')])
+      .then(([s, t]) => { if (cancelled) return; setSummary(s); setRecent(t.transactions.slice(0, 5)); setError(''); })
+      .catch((e) => { if (!cancelled) setError(e.message); });
+    return () => { cancelled = true; };
+  }, [range, from, to]);
+  useEffect(() => { api.get('/announcements/active', { auth: false }).then((d) => setAnnouncement(d.announcement)).catch(() => {}); }, []);
 
-  const { totalBalance, monthlyIncome, monthlyExpenses, chartData, pieData, monthsActive } = useMemo(() => {
-    let allTimeIncome = 0;
-    let allTimeExpenses = 0;
+  const chartData = useMemo(() => (summary?.period.byDay || []).map((d) => ({
+    name: new Date(d.date + 'T12:00:00').toLocaleDateString('en-IN', { month: 'short', day: 'numeric' }),
+    income: d.incomeCents / 100,
+    expenses: d.expenseCents / 100,
+  })), [summary]);
 
-    let periodIncome = 0;
-    let periodExpenses = 0;
-    const categoryTotals = {};
-    const dailyTotals = {};
+  const pieData = useMemo(() => (summary?.period.byCategory || []).map((c) => ({
+    name: getCategory(c.category).label, value: c.valueCents / 100,
+  })), [summary]);
 
-    const today = new Date();
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(today.getDate() - 30);
+  const exportCsv = async () => {
+    try {
+      const t = await api.get('/transactions');
+      const rows = [['Date', 'Title', 'Type', 'Category', 'Payment', 'Amount (INR)'],
+        ...t.transactions.map((x) => [new Date(x.date).toISOString().slice(0, 10), `"${x.title.replace(/"/g, '""')}"`, x.type, x.category, x.paymentMethod, (x.amountCents / 100).toFixed(2)])];
+      const blob = new Blob([rows.map((r) => r.join(',')).join('\n')], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `smartsaver-transactions-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) { setError(e.message); }
+  };
 
-    const customStart = customStartDate ? new Date(customStartDate) : new Date(0);
-    const customEnd = customEndDate ? new Date(customEndDate) : new Date();
-    customEnd.setHours(23, 59, 59, 999);
+  const insightGoal = useMemo(() => {
+    const goals = (summary?.goals || []).filter((g) => !g.isComplete).sort((a, b) => b.progressPct - a.progressPct);
+    return goals[0] || null;
+  }, [summary]);
 
-    transactions.forEach(t => {
-      const tDate = new Date(t.date);
-      
-      // Calculate all-time summaries for total balance
-      if (t.type === 'income') allTimeIncome += t.amount;
-      if (t.type === 'expense') allTimeExpenses += t.amount;
+  if (error && !summary) return <div className="alert alert-error" role="alert">{error}</div>;
+  if (!summary) {
+    return (
+      <div>
+        <div className="skeleton" style={{ height: 60, width: '45%', marginBottom: 20 }} />
+        {announcement && (
+        <div className="banner" role="status"><Megaphone size={16} style={{ flex: 'none' }} /><span>{announcement.message}</span></div>
+      )}
 
-      // Determine if transaction is within the selected period
-      let inPeriod = false;
-      if (filterType === 'all-time') {
-        inPeriod = true;
-      } else if (filterType === 'last-month') {
-        inPeriod = tDate >= thirtyDaysAgo && tDate <= today;
-      } else if (filterType === 'custom') {
-        inPeriod = tDate >= customStart && tDate <= customEnd;
-      }
-
-      if (inPeriod) {
-        if (t.type === 'income') periodIncome += t.amount;
-        if (t.type === 'expense') {
-          periodExpenses += t.amount;
-          
-          if (!categoryTotals[t.category]) categoryTotals[t.category] = 0;
-          categoryTotals[t.category] += t.amount;
-        }
-
-        const dateStr = tDate.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-        if (!dailyTotals[dateStr]) dailyTotals[dateStr] = { name: dateStr, expenses: 0, income: 0, rawDate: tDate };
-        
-        if (t.type === 'expense') dailyTotals[dateStr].expenses += t.amount;
-        if (t.type === 'income') dailyTotals[dateStr].income += t.amount;
-      }
-    });
-
-    const balance = allTimeIncome - allTimeExpenses;
-    
-    // Sort Area Chart Data chronologically instead of randomly
-    const formattedChartData = Object.values(dailyTotals).sort((a, b) => a.rawDate - b.rawDate);
-
-    // Format Pie Chart Data
-    const formattedPieData = Object.keys(categoryTotals).map(key => ({
-      name: key,
-      value: categoryTotals[key]
-    })).sort((a, b) => b.value - a.value);
-
-    return {
-      totalBalance: balance,
-      monthlyIncome: periodIncome,
-      monthlyExpenses: periodExpenses,
-      chartData: formattedChartData,
-      pieData: formattedPieData,
-      monthsActive: Object.keys(dailyTotals).length > 30 ? Math.ceil(Object.keys(dailyTotals).length / 30) : 1
-    };
-  }, [transactions, filterType, customStartDate, customEndDate]);
-
-  // Smart Insight Logic (Dynamic Progress-based)
-  // Let's pick the goal with the highest progress
-  const sortedGoals = [...(savingsGoals || [])].sort((a, b) => {
-    const progA = a.currentSaved / a.targetAmount;
-    const progB = b.currentSaved / b.targetAmount;
-    // Push fully completed goals to back so we always focus on active ones first, unless all are completed
-    if (progA >= 1 && progB < 1) return 1;
-    if (progB >= 1 && progA < 1) return -1;
-    return progB - progA; 
-  });
-  
-  const insightGoal = sortedGoals[0];
-  
-  let insightMessage = null;
-  if (insightGoal) {
-    const progress = (insightGoal.currentSaved / insightGoal.targetAmount) * 100;
-    const remaining = insightGoal.targetAmount - insightGoal.currentSaved;
-    
-    if (progress >= 100) {
-      insightMessage = <p style={{ margin: '0.5rem 0 0 0', color: 'var(--text-primary)', lineHeight: 1.5 }}>🎉 <strong>Amazing job!</strong> You've successfully reached your <strong>{insightGoal.emoji} {insightGoal.title}</strong> goal of <strong>₹{formatRupees(insightGoal.targetAmount)}</strong>!</p>;
-    } else if (progress >= 80) {
-      insightMessage = <p style={{ margin: '0.5rem 0 0 0', color: 'var(--text-primary)', lineHeight: 1.5 }}>🔥 <strong>So close!</strong> You are only <strong>₹{formatRupees(remaining)}</strong> away from reaching your <strong>{insightGoal.emoji} {insightGoal.title}</strong> goal! Keep it up!</p>;
-    } else if (progress >= 50) {
-      insightMessage = <p style={{ margin: '0.5rem 0 0 0', color: 'var(--text-primary)', lineHeight: 1.5 }}>⭐ <strong>Great progress!</strong> You've passed the halfway mark for your <strong>{insightGoal.emoji} {insightGoal.title}</strong> goal. You've actively saved <strong>₹{formatRupees(insightGoal.currentSaved)}</strong> so far!</p>;
-    } else if (progress > 0) {
-      insightMessage = <p style={{ margin: '0.5rem 0 0 0', color: 'var(--text-primary)', lineHeight: 1.5 }}>🌱 <strong>You've started your journey!</strong> You have successfully added <strong>₹{formatRupees(insightGoal.currentSaved)}</strong> towards your <strong>{insightGoal.emoji} {insightGoal.title}</strong> goal. Consistency is key!</p>;
-    } else {
-      insightMessage = <p style={{ margin: '0.5rem 0 0 0', color: 'var(--text-primary)', lineHeight: 1.5 }}>🎯 <strong>Time to start saving!</strong> Allocate some of your balance to your <strong>{insightGoal.emoji} {insightGoal.title}</strong> goal to hit that <strong>₹{formatRupees(insightGoal.targetAmount)}</strong> target.</p>;
-    }
+      <div className="hero"><div className="skeleton" style={{ height: 236, borderRadius: 28 }} /><div className="skeleton" style={{ height: 236, borderRadius: 24 }} /></div>
+        <div className="skeleton" style={{ height: 300, borderRadius: 24 }} />
+      </div>
+    );
   }
+
+  const m = summary.month;
+  const balanceWhole = Math.floor(summary.balanceCents / 100);
+  const balancePaise = String(Math.abs(summary.balanceCents % 100)).padStart(2, '0');
+  const today = new Date();
+  const spendPct = m.spentPctOfIncome ?? 0;
+  const ahead = m.expenseCents === 0 ? null : (m.idealPct - spendPct);
 
   return (
     <div>
-      {/* Smart Predictive Insight Panel */}
+      <div className="top">
+        <div>
+          <div className="kicker">{today.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div>
+          <h1>{greeting()}, {String(user?.name || 'there').split(' ')[0]}.</h1>
+          <p>Here is your money at a glance.</p>
+        </div>
+        <div className="top-actions">
+          <button className="btn btn-ghost" onClick={exportCsv}><Download size={16} />Export</button>
+          <button className="btn btn-amber" onClick={() => navigate('/transactions')}><Plus size={16} />Add transaction</button>
+        </div>
+      </div>
+
+      <div className="hero">
+        <div className="balance">
+          <div className="lbl">Total balance <span className="stamp">● Live</span></div>
+          <div className="amount">{summary.balanceCents < 0 ? '−' : ''}₹{Math.abs(balanceWhole).toLocaleString('en-IN')}<small>.{balancePaise}</small></div>
+          <div className="delta"><Sparkles size={14} /><b>All-time</b> balance from {fmtINR(summary.allTime.incomeCents, { decimals: false })} in − {fmtINR(summary.allTime.expenseCents, { decimals: false })} out</div>
+          <div className="foot">
+            <div className="mini"><i className="in"><TrendingUp size={14} /></i>Income <b>{fmtINR(summary.period.incomeCents, { decimals: false })}</b></div>
+            <div className="mini"><i className="out"><TrendingDown size={14} /></i>Spent <b>{fmtINR(summary.period.expenseCents, { decimals: false })}</b></div>
+            <div className="mini"><i className="sv"><PiggyBank size={14} /></i>Saved <b>{fmtINR(summary.period.incomeCents - summary.period.expenseCents, { decimals: false })}</b></div>
+          </div>
+        </div>
+
+        <div className="card pace">
+          <div className="card-head" style={{ marginBottom: 0, paddingBottom: 0, borderBottom: 0 }}>
+            <div><h3>Monthly pace</h3><div className="sub">{new Date().toLocaleDateString('en-IN', { month: 'long' })} · day {m.dayOfMonth} of {m.daysInMonth}</div></div>
+            <span className={`stamp ${spendPct > 90 ? 'red' : spendPct > 70 ? 'amber' : 'green'}`}>{spendPct > 90 ? 'Hot' : spendPct > 70 ? 'Watch' : 'Calm'}</span>
+          </div>
+          {m.incomeCents === 0 && m.expenseCents === 0 ? (
+            <p style={{ margin: 0, color: 'var(--ink-2)', fontSize: 13 }}>Add your income and a few expenses this month to see your pace.</p>
+          ) : (
+            <>
+              <div className="pace-top">
+                <Ring pct={spendPct} color={spendPct > 90 ? 'var(--coral)' : spendPct > 70 ? 'var(--amber)' : 'var(--leaf)'}>{m.spentPctOfIncome === null ? '—' : `${Math.round(spendPct)}%`}</Ring>
+                <div>
+                  <h4>Spent {fmtINR(m.expenseCents, { decimals: false })}</h4>
+                  <p>{m.incomeCents > 0 ? `of ${fmtINR(m.incomeCents, { decimals: false })} income — ${fmtINR(Math.max(0, m.incomeCents - m.expenseCents), { decimals: false })} left.${ahead !== null ? (ahead >= 0 ? ` You are ${ahead.toFixed(0)}% ahead of the month's pace.` : ` You are ${Math.abs(ahead).toFixed(0)}% behind the month's pace.`) : ''}` : 'No income recorded this month yet.'}</p>
+                </div>
+              </div>
+              <div>
+                <div className="bar"><i style={{ width: `${Math.min(100, spendPct)}%`, background: spendPct > 90 ? 'var(--coral)' : undefined }} /><span className="tick" style={{ left: `${m.idealPct}%` }} /></div>
+                <div className="meta"><span>Your spend</span><span>Month elapsed · {m.idealPct}%</span></div>
+              </div>
+              {m.overBudget?.length > 0 && (
+                <div className="alert alert-error" style={{ padding: '8px 11px', fontSize: 12 }}>Over budget in {m.overBudget.map((b) => `${getCategory(b.category).label} (${fmtINR(b.overCents, { decimals: false })})`).join(', ')}</div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
       {insightGoal && (
-        <div className="glass" style={{ marginBottom: '1.5rem', background: 'linear-gradient(90deg, rgba(139, 92, 246, 0.15) 0%, rgba(139, 92, 246, 0.05) 100%)', borderLeft: '4px solid var(--accent-primary)', padding: '1rem 1.5rem' }}>
-          <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.1rem', color: 'var(--accent-primary)' }}>
-            🧠 Smart Insight
-          </h3>
-          {insightMessage}
+        <div className="insight">
+          <Tile><Sparkles size={22} /></Tile>
+          <div>
+            <div className="k">Smart insight · Savings goal</div>
+            <div className="t">You are <b>{fmtINR(insightGoal.pace.remainingCents, { decimals: false })}</b> away from your <b>{insightGoal.title}</b> goal ({insightGoal.progressPct}% done).{insightGoal.pace.dailyCents ? ` Saving ${fmtINR(insightGoal.pace.dailyCents, { decimals: false })} a day gets you there on time.` : ''}</div>
+          </div>
+          <button className="btn btn-ghost btn-sm link" onClick={() => navigate('/savings')}>View goal <ArrowRight size={14} /></button>
         </div>
       )}
-      {/* Date Filter Controls */}
-      <div className="glass" style={{ marginBottom: '1.5rem', padding: '1rem 1.5rem', display: 'flex', alignItems: 'center', gap: '1.5rem', flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <Calendar size={20} color="var(--accent-primary)" />
-          <span style={{ fontWeight: 500 }}>Select Range:</span>
-          <select 
-            value={filterType}
-            onChange={(e) => setFilterType(e.target.value)}
-            className="input-field"
-            style={{ padding: '0.4rem 0.75rem', width: 'auto', cursor: 'pointer' }}
-          >
-            <option value="last-month">Last Month (30 Days)</option>
-            <option value="all-time">All Time</option>
-            <option value="custom">Custom Date Range</option>
-          </select>
-        </div>
 
-        {filterType === 'custom' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <span className="text-muted" style={{ fontSize: '0.9rem' }}>From:</span>
-              <input 
-                type="date" 
-                value={customStartDate}
-                onChange={(e) => setCustomStartDate(e.target.value)}
-                className="input-field"
-                style={{ padding: '0.4rem 0.75rem', width: 'auto', cursor: 'pointer' }}
-              />
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <span className="text-muted" style={{ fontSize: '0.9rem' }}>To:</span>
-              <input 
-                type="date" 
-                value={customEndDate}
-                onChange={(e) => setCustomEndDate(e.target.value)}
-                className="input-field"
-                style={{ padding: '0.4rem 0.75rem', width: 'auto', cursor: 'pointer' }}
-              />
-            </div>
-          </div>
+      <div className="filters">
+        <div className="seg" role="tablist" aria-label="Date range">
+          {[['30d', '30 days'], ['3m', '3 months'], ['all', 'All time'], ['custom', 'Custom']].map(([k, l]) => (
+            <button key={k} className={range === k ? 'on' : ''} onClick={() => setRange(k)}>{l}</button>
+          ))}
+        </div>
+        {range === 'custom' && (
+          <>
+            <input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" style={{ width: 'auto', padding: '8px 10px' }} />
+            <span style={{ color: 'var(--ink-2)', fontSize: 12 }}>to</span>
+            <input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" style={{ width: 'auto', padding: '8px 10px' }} />
+          </>
         )}
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--ink-2)', fontWeight: 600 }}><Calendar size={14} />{fmtDate(new Date())}</span>
       </div>
 
-      {/* Stat Cards */}
-      <div className="card-grid">
-        <div className="glass stat-card">
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span className="stat-card-title">Total Balance</span>
-            <IndianRupee size={20} color="var(--accent-primary)" />
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-head">
+            <div><h3>Cash flow</h3><div className="sub">Income vs expenses · selected period</div></div>
+            <div className="legend"><span><i style={{ background: 'var(--leaf)' }} />Income</span><span><i style={{ background: 'var(--amber)' }} />Expenses</span></div>
           </div>
-          <span className="stat-card-value">₹{formatRupees(totalBalance)}</span>
-          <span className="text-muted" style={{ fontSize: '0.85rem' }}>Current balance based on records</span>
-        </div>
-        
-        <div className="glass stat-card">
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span className="stat-card-title">Total Income</span>
-            <TrendingUp size={20} color="var(--success)" />
-          </div>
-          <span className="stat-card-value" style={{ color: 'var(--success)' }}>₹{formatRupees(monthlyIncome)}</span>
-          <span className="text-muted" style={{ fontSize: '0.85rem' }}>All recorded income</span>
-        </div>
-
-        <div className="glass stat-card">
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span className="stat-card-title">Total Expenses</span>
-            <TrendingDown size={20} color="var(--danger)" />
-          </div>
-          <span className="stat-card-value" style={{ color: 'var(--danger)' }}>₹{formatRupees(monthlyExpenses)}</span>
-          <span className="text-muted" style={{ fontSize: '0.85rem' }}>All recorded expenses</span>
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)', gap: '1.5rem', alignItems: 'start' }}>
-        
-        {/* Main Chart */}
-        <div className="glass" style={{ padding: '1.5rem' }}>
-          <h3 className="heading-md" style={{ marginBottom: '1.5rem' }}>Income & Expense History</h3>
-          
           {chartData.length === 0 ? (
-            <div style={{ height: '300px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <p className="text-muted">No transactions to display yet. Add some!</p>
-            </div>
+            <Empty icon={<TrendingUp size={24} />} title="No transactions in this period">Add income or expenses and your cash flow appears here.</Empty>
           ) : (
-            <div style={{ height: '300px', width: '100%' }}>
+            <div style={{ height: 260 }}>
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 20, bottom: 0 }}>
+                <AreaChart data={chartData} margin={{ top: 8, right: 8, left: 4, bottom: 0 }}>
                   <defs>
-                    <linearGradient id="colorExpense" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="var(--danger)" stopOpacity={0.3}/>
-                      <stop offset="95%" stopColor="var(--danger)" stopOpacity={0}/>
-                    </linearGradient>
-                    <linearGradient id="colorIncome" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="var(--success)" stopOpacity={0.3}/>
-                      <stop offset="95%" stopColor="var(--success)" stopOpacity={0}/>
-                    </linearGradient>
+                    <linearGradient id="gIn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#4A943E" stopOpacity={0.28} /><stop offset="1" stopColor="#4A943E" stopOpacity={0} /></linearGradient>
+                    <linearGradient id="gEx" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#D98327" stopOpacity={0.26} /><stop offset="1" stopColor="#D98327" stopOpacity={0} /></linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" vertical={false} />
-                  <XAxis dataKey="name" stroke="var(--text-secondary)" tick={{ fill: 'var(--text-secondary)' }} axisLine={false} tickLine={false} />
-                  
-                  {/* Provide width to prevent squishing zeroes and using Rupee formatting */}
-                  <YAxis 
-                     stroke="var(--text-secondary)" 
-                     tick={{ fill: 'var(--text-secondary)', fontSize: 12 }} 
-                     axisLine={false} 
-                     tickLine={false}
-                     width={80}
-                     tickFormatter={(value) => `₹${value.toLocaleString('en-IN')}`}
-                  />
-                  
-                  <Tooltip 
-                    contentStyle={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '8px' }}
-                    itemStyle={{ color: 'var(--text-primary)' }}
-                    formatter={(value) => [`₹${value.toLocaleString('en-IN')}`, '']}
-                  />
-                  <Area type="monotone" dataKey="expenses" stroke="var(--danger)" strokeWidth={3} fillOpacity={1} fill="url(#colorExpense)" name="Expenses" />
-                  <Area type="monotone" dataKey="income" stroke="var(--success)" strokeWidth={3} fillOpacity={1} fill="url(#colorIncome)" name="Income" />
+                  <CartesianGrid strokeDasharray="2 4" stroke="var(--line)" vertical={false} />
+                  <XAxis dataKey="name" stroke="var(--ink-2)" tick={{ fill: 'var(--ink-2)', fontSize: 10, fontFamily: 'JetBrains Mono, monospace' }} axisLine={false} tickLine={false} minTickGap={20} />
+                  <YAxis stroke="var(--ink-2)" width={70} tick={{ fill: 'var(--ink-2)', fontSize: 10, fontFamily: 'JetBrains Mono, monospace' }} axisLine={false} tickLine={false} tickFormatter={(v) => `₹${v >= 1000 ? `${(v / 1000).toFixed(v % 1000 ? 1 : 0)}k` : v}`} />
+                  <Tooltip contentStyle={{ backgroundColor: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 12, fontFamily: 'Manrope, sans-serif', fontSize: 12 }} formatter={(v) => fmtINR(Math.round(v * 100))} />
+                  <Area type="monotone" dataKey="income" name="Income" stroke="#4A943E" strokeWidth={3} fill="url(#gIn)" />
+                  <Area type="monotone" dataKey="expenses" name="Expenses" stroke="#D98327" strokeWidth={3} fill="url(#gEx)" />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
           )}
         </div>
 
-        {/* Breakdown Chart */}
-        <div className="glass" style={{ padding: '1.5rem' }}>
-          <h3 className="heading-md" style={{ marginBottom: '1.5rem' }}>Expense Breakdown</h3>
-          
+        <div className="card">
+          <div className="card-head"><div><h3>Where money went</h3><div className="sub">Expense breakdown</div></div></div>
           {pieData.length === 0 ? (
-            <div style={{ height: '250px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <p className="text-muted">No expense data</p>
-            </div>
+            <Empty icon={<Utensils size={24} />} title="No expenses yet">Your category breakdown will show up here.</Empty>
           ) : (
-            <>
-              <div style={{ height: '250px', width: '100%' }}>
+            <div className="donut-wrap">
+              <div style={{ position: 'relative', width: 150, height: 150, flex: 'none' }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
-                    <Pie
-                      data={pieData}
-                      innerRadius={60}
-                      outerRadius={80}
-                      paddingAngle={5}
-                      dataKey="value"
-                      stroke="none"
-                    >
-                      {pieData.map((entry, index) => (
-                         <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                      ))}
+                    <Pie data={pieData} innerRadius={54} outerRadius={72} paddingAngle={3} dataKey="value" stroke="none">
+                      {pieData.map((_, i) => <Cell key={i} fill={CATEGORY_CHART_COLORS[i % CATEGORY_CHART_COLORS.length]} />)}
                     </Pie>
-                    <Tooltip 
-                      contentStyle={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '8px' }}
-                      itemStyle={{ color: 'var(--text-primary)' }}
-                      formatter={(value) => [`₹${value.toLocaleString('en-IN')}`, 'Value']}
-                    />
+                    <Tooltip contentStyle={{ backgroundColor: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 12, fontFamily: 'Manrope, sans-serif', fontSize: 12 }} formatter={(v) => fmtINR(Math.round(v * 100))} />
                   </PieChart>
                 </ResponsiveContainer>
+                <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', fontFamily: 'var(--display)', fontWeight: 700, fontSize: 15, pointerEvents: 'none' }}>{fmtINR(summary.period.expenseCents, { decimals: false })}</div>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginTop: '1rem' }}>
-                {pieData.map((entry, index) => (
-                  <div key={entry.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <div style={{ width: '12px', height: '12px', borderRadius: '50%', backgroundColor: COLORS[index % COLORS.length] }}></div>
-                      <span className="text-muted" style={{ fontSize: '0.9rem' }}>{entry.name}</span>
-                    </div>
-                    <span style={{ fontWeight: 500 }}>₹{formatRupees(entry.value)}</span>
-                  </div>
+              <div className="donut-legend">
+                {pieData.slice(0, 6).map((e, i) => (
+                  <div className="dl" key={e.name}><i style={{ background: CATEGORY_CHART_COLORS[i % CATEGORY_CHART_COLORS.length] }} /><span>{e.name}</span><b>{fmtINR(Math.round(e.value * 100), { decimals: false })}</b></div>
                 ))}
               </div>
-            </>
+            </div>
           )}
         </div>
+      </div>
+
+      <div className="card" style={{ marginTop: 16 }}>
+        <div className="card-head">
+          <div><h3>Recent transactions</h3><div className="sub">Latest activity</div></div>
+          <button className="btn btn-ghost btn-sm" onClick={() => navigate('/transactions')}>Full ledger <ArrowRight size={14} /></button>
+        </div>
+        {recent.length === 0 ? (
+          <Empty icon={<Plus size={24} />} title="Nothing recorded yet">Head to Transactions to add your first income or expense.</Empty>
+        ) : (
+          <div className="ledger">
+            {recent.map((t) => {
+              const cat = getCategory(t.category); const Icon = cat.icon;
+              return (
+                <div className="lrow" key={t.id}>
+                  <Tile tone={t.type === 'income' ? 'leaf' : cat.tone} size={40}><Icon size={19} /></Tile>
+                  <div className="meta"><b>{t.title}</b><small>{cat.label} · {t.paymentMethod} · {fmtDate(t.date)}</small></div>
+                  <span className={`amt ${t.type === 'income' ? 'in' : 'out'}`}>{t.type === 'income' ? '+' : '−'}{fmtINR(t.amountCents)}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,58 +1,77 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { api, setAccessToken, setRefreshHandler, setOnAuthLost } from '../lib/api';
+import { refreshSession } from '../lib/session';
 
-export const AuthContext = createContext();
+const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState(() => {
-    const saved = localStorage.getItem('smartSaver_currentUser');
-    return saved ? JSON.parse(saved) : null;
-  });
+  const [user, setUser] = useState(null);
+  const [booted, setBooted] = useState(false);
 
-  const [users, setUsers] = useState(() => {
-    const saved = localStorage.getItem('smartSaver_users_db');
-    return saved ? JSON.parse(saved) : [];
-  });
+  const logoutLocal = useCallback(() => {
+    setAccessToken(null);
+    setUser(null);
+  }, []);
 
+  const applySession = useCallback((data) => {
+    setAccessToken(data.token);
+    setUser(data.user);
+  }, []);
+
+  // Refresh tokens rotate on every use, so concurrent refresh calls (StrictMode double
+  // mount, parallel 401s, admin + user providers) share ONE request via lib/session.js.
   useEffect(() => {
-    localStorage.setItem('smartSaver_users_db', JSON.stringify(users));
-  }, [users]);
+    let cancelled = false;
+    setRefreshHandler(async () => {
+      const data = await refreshSession();
+      if (!data || cancelled) return null;
+      applySession(data);
+      return data;
+    });
+    setOnAuthLost(logoutLocal);
 
-  useEffect(() => {
-    if (currentUser) {
-      localStorage.setItem('smartSaver_currentUser', JSON.stringify(currentUser));
-    } else {
-      localStorage.removeItem('smartSaver_currentUser');
+    (async () => {
+      const data = await refreshSession().catch(() => null);
+      if (data && !cancelled) applySession(data);
+      if (!cancelled) setBooted(true);
+    })();
+    return () => { cancelled = true; };
+  }, [applySession, logoutLocal]);
+
+  const login = useCallback(async (email, password, remember = true) => {
+    try {
+      const data = await api.post('/auth/login', { email, password, remember }, { auth: false });
+      applySession(data);
+      return { success: true, user: data.user };
+    } catch (e) {
+      return { success: false, error: e.message };
     }
-  }, [currentUser]);
+  }, [applySession]);
 
-  const login = (email, password) => {
-    const user = users.find(u => u.email === email && u.password === password);
-    if (user) {
-      setCurrentUser(user);
-      return { success: true };
+  const register = useCallback(async (name, email, password) => {
+    try {
+      const data = await api.post('/auth/register', { name, email, password }, { auth: false });
+      applySession(data);
+      return { success: true, user: data.user };
+    } catch (e) {
+      return { success: false, error: e.message };
     }
-    return { success: false, error: 'Invalid email or password' };
-  };
+  }, [applySession]);
 
-  const register = (name, email, password) => {
-    if (users.find(u => u.email === email)) {
-      return { success: false, error: 'User with this email already exists' };
-    }
-    const newUser = { id: Date.now().toString(), name, email, password };
-    setUsers([...users, newUser]);
-    setCurrentUser(newUser);
-    return { success: true };
-  };
-
-  const logout = () => {
-    setCurrentUser(null);
-  };
+  const logout = useCallback(async () => {
+    try { await api.post('/auth/logout', undefined, { auth: false }); } catch { /* ignore */ }
+    logoutLocal();
+  }, [logoutLocal]);
 
   return (
-    <AuthContext.Provider value={{ currentUser, login, register, logout }}>
+    <AuthContext.Provider value={{ user, booted, login, register, logout, setUser }}>
       {children}
     </AuthContext.Provider>
   );
 };
 
-export const useAuth = () => useContext(AuthContext);
+export const useAuth = () => {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
+  return ctx;
+};

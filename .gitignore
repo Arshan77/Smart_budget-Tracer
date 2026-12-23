@@ -1,5 +1,17 @@
 node_modules/
 .env
+.env.*
+!.env.example
 .DS_Store
 dist/
 build/
+# local databases & scratch
+backend/prisma/*.db
+backend/prisma/*.db-journal
+backend/*.txt
+backend/*.log
+*.log
+
+# demo recording scratch
+docs/.chrome-profile/
+docs/frames/

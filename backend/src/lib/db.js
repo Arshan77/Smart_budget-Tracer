@@ -1,0 +1,8 @@
+// Single Prisma client for the whole process.
+const { PrismaClient } = require('@prisma/client');
+
+const prisma = new PrismaClient({
+  log: process.env.NODE_ENV === 'production' ? ['error'] : ['warn', 'error'],
+});
+
+module.exports = { prisma };

@@ -1,5 +1,6 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
+// SmartSaver 2.0 — data model
+// Local dev uses SQLite (file:./dev.db). Production: set provider to "postgresql"
+// and point DATABASE_URL at your managed database, then `prisma migrate deploy`.
 
 generator client {
   provider = "prisma-client-js"
@@ -7,54 +8,138 @@ generator client {
 
 datasource db {
   provider = "sqlite"
-  url      = "file:./dev.db"
+  url      = env("DATABASE_URL")
 }
 
 model User {
-  id           String        @id @default(uuid())
-  email        String        @unique
-  password     String
-  name         String?
-  transactions Transaction[]
-  budgets      Budget[]
-  savingsGoals SavingsGoal[]
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
+  id             String        @id @default(uuid())
+  email          String        @unique
+  passwordHash   String
+  name           String
+  role           String        @default("USER") // USER | ADMIN
+  status         String        @default("ACTIVE") // ACTIVE | DISABLED
+  tokenVersion   Int           @default(0) // bump to revoke all sessions (logout-all, disable, password reset)
+  failedAttempts Int           @default(0)
+  lockedUntil    DateTime?
+  lastLoginAt    DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  transactions   Transaction[]
+  budgets        Budget[]
+  savingsGoals   SavingsGoal[]
+  chatSessions   ChatSession[]
+  sessions       Session[]
+}
+
+// Rotating refresh-token session. Only the SHA-256 of the cookie token is stored.
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  expiresAt DateTime
+  remember  Boolean  @default(true)
+  userAgent String?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }
 
 model Transaction {
-  id        String   @id @default(uuid())
-  title     String
-  amount    Float
-  type      String   // 'income' or 'expense'
-  category  String
-  date      DateTime @default(now())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id])
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id            String   @id @default(uuid())
+  title         String
+  amountCents   Int // money is always stored as integer paise
+  type          String   // income | expense
+  category      String   // slug, e.g. "food"
+  paymentMethod String   @default("UPI")
+  date          DateTime
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt     DateTime @default(now())
+
+  @@index([userId, date])
 }
 
 model Budget {
-  id        String   @id @default(uuid())
-  category  String
-  limit     Float
-  userId    String
-  user      User     @relation(fields: [userId], references: [id])
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id         String   @id @default(uuid())
+  category   String
+  limitCents Int
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
   @@unique([userId, category])
 }
 
 model SavingsGoal {
-  id           String   @id @default(uuid())
-  title        String
-  targetAmount Float
-  currentSaved Float    @default(0)
-  targetDate   DateTime?
-  userId       String
-  user         User     @relation(fields: [userId], references: [id])
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id             String    @id @default(uuid())
+  title          String
+  icon           String    @default("target")
+  targetCents    Int // integer paise, always > 0
+  savedCents     Int       @default(0) // 0 <= savedCents <= targetCents
+  targetDate     DateTime?
+  userId         String
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  contributions  GoalContribution[]
+
+  @@index([userId])
+}
+
+model GoalContribution {
+  id        String       @id @default(uuid())
+  amountCents Int // positive = deposit, negative = withdrawal
+  goalId    String
+  goal      SavingsGoal  @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  userId    String
+  createdAt DateTime     @default(now())
+
+  @@index([goalId])
+}
+
+model ChatSession {
+  id        String   @id @default(uuid())
+  title     String
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  messages  ChatMessage[]
+
+  @@index([userId, updatedAt])
+}
+
+model ChatMessage {
+  id        String      @id @default(uuid())
+  role      String      // user | model
+  text      String
+  sessionId String
+  session   ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  createdAt DateTime    @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  actorId   String
+  actorEmail String
+  action    String
+  targetId  String?
+  detail    String?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model Announcement {
+  id        String   @id @default(uuid())
+  message   String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
 }

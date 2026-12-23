@@ -1,1 +1,0 @@
-{"error":"true","message":"Cannot find module '.prisma/client/default'\nRequire stack:\n- C:\\Users\\compu\\Desktop\\smart saving 2.0\\backend\\node_modules\\@prisma\\client\\default.js\n- C:\\Users\\compu\\Desktop\\smart saving 2.0\\backend\\check_deps.js"}

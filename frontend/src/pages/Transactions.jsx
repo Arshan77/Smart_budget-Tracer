@@ -1,209 +1,174 @@
-import { useState, useContext } from 'react';
-import { BudgetContext } from '../context/BudgetContext';
-import { Plus, Trash2, ArrowDownCircle, ArrowUpCircle, AlertTriangle } from 'lucide-react';
+import { useEffect, useMemo, useState, useCallback } from 'react';
+import { Plus, Trash2, TrendingUp, TrendingDown, Wallet, Search, AlertTriangle, Utensils } from 'lucide-react';
+import { api } from '../lib/api';
+import { fmtINR, fmtDate, toDateInput } from '../lib/format';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, PAYMENT_METHODS, getCategory } from '../lib/categories';
+import { Tile, Empty, Modal, useToast } from '../components/ui';
+
+const emptyIncome = () => ({ title: '', amount: '', category: 'salary', date: toDateInput(new Date()), paymentMethod: 'UPI' });
+const emptyExpense = () => ({ title: '', amount: '', category: 'food', date: toDateInput(new Date()), paymentMethod: 'UPI' });
+
+const AmountInput = ({ id, value, onChange }) => (
+  <input id={id} className="input" type="number" inputMode="decimal" min="0.01" step="0.01" value={value} onChange={(e) => onChange(e.target.value)} placeholder="0.00" required aria-label="Amount in rupees" />
+);
 
 const Transactions = () => {
-  const { transactions, addTransaction, deleteTransaction } = useContext(BudgetContext);
-  
-  const todayDate = new Date().toISOString().split('T')[0];
-  
-  const incomeCategories = ['💰 Salary', '📈 Investment', '💼 Business', '🎁 Gift', '📝 Other Income'];
-  const expenseCategories = ['🍔 Food', '🏠 Housing', '🚗 Transport', '🎉 Entertainment', '💡 Utilities', '📦 General', '📝 Other'];
-  const paymentMethods = ['UPI', 'Cash', 'Card'];
+  const toast = useToast();
+  const [txs, setTxs] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [income, setIncome] = useState(emptyIncome());
+  const [expense, setExpense] = useState(emptyExpense());
+  const [busy, setBusy] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [filter, setFilter] = useState('all');
+  const [query, setQuery] = useState('');
 
-  const [incomeData, setIncomeData] = useState({ title: '', amount: '', category: incomeCategories[0], date: todayDate, paymentMethod: 'UPI' });
-  const [expenseData, setExpenseData] = useState({ title: '', amount: '', category: expenseCategories[0], date: todayDate, paymentMethod: 'UPI' });
-  
-  // Custom Modal State
-  const [deleteModal, setDeleteModal] = useState({ show: false, id: null });
+  const load = useCallback(async () => {
+    try { const d = await api.get('/transactions'); setTxs(d.transactions); setError(''); }
+    catch (e) { setError(e.message); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
 
-  const handleAddIncome = (e) => {
-    e.preventDefault();
-    if (!incomeData.title || !incomeData.amount || !incomeData.date) return;
-    addTransaction({
-      title: incomeData.title,
-      amount: parseFloat(incomeData.amount),
-      type: 'income',
-      category: incomeData.category,
-      date: incomeData.date,
-      paymentMethod: incomeData.paymentMethod
-    });
-    setIncomeData({ title: '', amount: '', category: incomeCategories[0], date: todayDate, paymentMethod: 'UPI' });
-  };
+  const totals = useMemo(() => {
+    const now = new Date();
+    const inMonth = txs.filter((t) => { const d = new Date(t.date); return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear(); });
+    const sum = (arr, type) => arr.filter((t) => t.type === type).reduce((s, t) => s + t.amountCents, 0);
+    return { income: sum(inMonth, 'income'), expense: sum(inMonth, 'expense'), net: sum(inMonth, 'income') - sum(inMonth, 'expense') };
+  }, [txs]);
 
-  const handleAddExpense = (e) => {
-    e.preventDefault();
-    if (!expenseData.title || !expenseData.amount || !expenseData.date) return;
-    addTransaction({
-      title: expenseData.title,
-      amount: parseFloat(expenseData.amount),
-      type: 'expense',
-      category: expenseData.category,
-      date: expenseData.date,
-      paymentMethod: expenseData.paymentMethod
-    });
-    setExpenseData({ title: '', amount: '', category: expenseCategories[0], date: todayDate, paymentMethod: 'UPI' });
-  };
-
-  const confirmDelete = () => {
-    if (deleteModal.id) {
-      deleteTransaction(deleteModal.id);
+  const visible = useMemo(() => txs.filter((t) => {
+    if (filter !== 'all' && t.type !== filter) return false;
+    if (query.trim()) {
+      const q = query.trim().toLowerCase();
+      return t.title.toLowerCase().includes(q) || t.category.includes(q) || getCategory(t.category).label.toLowerCase().includes(q);
     }
-    setDeleteModal({ show: false, id: null });
+    return true;
+  }), [txs, filter, query]);
+
+  const validate = (d) => {
+    if (!d.title.trim()) return 'Title is required';
+    const amt = Number(d.amount);
+    if (!Number.isFinite(amt) || amt <= 0) return 'Amount must be a positive number';
+    if (amt > 1000000000) return 'Amount is too large';
+    if (!d.date) return 'Date is required';
+    return null;
+  };
+
+  const submit = async (e, type) => {
+    e.preventDefault();
+    const data = type === 'income' ? income : expense;
+    const v = validate(data);
+    if (v) return toast.error(v);
+    setBusy(type);
+    try {
+      const { transaction } = await api.post('/transactions', { ...data, type, amount: Number(data.amount) });
+      setTxs((p) => [transaction, ...p].sort((a, b) => new Date(b.date) - new Date(a.date)));
+      if (type === 'income') setIncome(emptyIncome()); else setExpense(emptyExpense());
+      toast.success(`${type === 'income' ? 'Income' : 'Expense'} added: ${fmtINR(transaction.amountCents)}`);
+    } catch (err) { toast.error(err.message); }
+    finally { setBusy(null); }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await api.del(`/transactions/${deleteTarget.id}`);
+      setTxs((p) => p.filter((t) => t.id !== deleteTarget.id));
+      toast.success('Transaction deleted');
+    } catch (err) { toast.error(err.message); }
+    setDeleteTarget(null);
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', position: 'relative' }}>
-      
-      {/* Custom Delete Confirmation Modal */}
-      {deleteModal.show && (
-        <div className="modal-overlay">
-          <div className="glass-panel" style={{ padding: '2rem', maxWidth: '400px', width: '90%', textAlign: 'center' }}>
-            <AlertTriangle size={48} color="var(--danger)" style={{ margin: '0 auto 1rem auto' }} />
-            <h3 className="heading-md" style={{ margin: '0 0 0.5rem 0' }}>Delete Transaction?</h3>
-            <p className="text-muted" style={{ marginBottom: '1.5rem' }}>This action cannot be undone. Are you sure you want to remove this record from your history?</p>
-            <div style={{ display: 'flex', gap: '1rem' }}>
-              <button className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setDeleteModal({ show: false, id: null })}>Cancel</button>
-              <button className="btn" style={{ flex: 1, background: 'var(--danger)', color: 'white' }} onClick={confirmDelete}>Yes, Delete</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Forms Row (Income Left, Expense Right) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: '1.5rem', alignItems: 'start' }}>
-        
-        {/* === Add Income Section === */}
-        <div className="glass" style={{ padding: '1.5rem', borderTop: '4px solid var(--success)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1.5rem' }}>
-            <ArrowUpCircle color="var(--success)" size={24} />
-            <h3 className="heading-md" style={{ margin: 0 }}>Add Income</h3>
-          </div>
-          <form onSubmit={handleAddIncome}>
-            <div className="input-group">
-              <label className="input-label">Title</label>
-              <input type="text" value={incomeData.title} onChange={e => setIncomeData({...incomeData, title: e.target.value})} className="input-field" placeholder="E.g., Monthly Salary" required />
-            </div>
-            <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-              <div className="input-group" style={{ flex: '1 1 120px' }}>
-                <label className="input-label">Amount (₹)</label>
-                <input type="number" step="0.01" value={incomeData.amount} onChange={e => setIncomeData({...incomeData, amount: e.target.value})} className="input-field" placeholder="0.00" required />
-              </div>
-              <div className="input-group" style={{ flex: '1 1 120px' }}>
-                <label className="input-label">Date</label>
-                <input type="date" value={incomeData.date} onChange={e => setIncomeData({...incomeData, date: e.target.value})} className="input-field" required />
-              </div>
-              <div className="input-group" style={{ flex: '1 1 120px' }}>
-                <label className="input-label">Category</label>
-                <select value={incomeData.category} onChange={e => setIncomeData({...incomeData, category: e.target.value})} className="input-field">
-                  {incomeCategories.map(cat => <option key={cat} value={cat} style={{ background: 'var(--bg-dark)' }}>{cat}</option>)}
-                </select>
-              </div>
-              <div className="input-group" style={{ flex: '1 1 120px' }}>
-                <label className="input-label">Payment Mode</label>
-                <select value={incomeData.paymentMethod} onChange={e => setIncomeData({...incomeData, paymentMethod: e.target.value})} className="input-field">
-                  {paymentMethods.map(method => <option key={method} value={method} style={{ background: 'var(--bg-dark)' }}>{method}</option>)}
-                </select>
-              </div>
-            </div>
-            <button type="submit" className="btn" style={{ width: '100%', background: 'rgba(16, 185, 129, 0.2)', color: 'var(--success)', border: '1px solid var(--success)', marginTop: '0.5rem' }}>
-              <Plus size={18} style={{ marginRight: '0.5rem' }} /> Add Income
-            </button>
-          </form>
-        </div>
-
-        {/* === Add Expense Section === */}
-        <div className="glass" style={{ padding: '1.5rem', borderTop: '4px solid var(--danger)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1.5rem' }}>
-            <ArrowDownCircle color="var(--danger)" size={24} />
-            <h3 className="heading-md" style={{ margin: 0 }}>Add Expense</h3>
-          </div>
-          <form onSubmit={handleAddExpense}>
-            <div className="input-group">
-              <label className="input-label">Title</label>
-              <input type="text" value={expenseData.title} onChange={e => setExpenseData({...expenseData, title: e.target.value})} className="input-field" placeholder="E.g., Groceries" required />
-            </div>
-            <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-              <div className="input-group" style={{ flex: '1 1 120px' }}>
-                <label className="input-label">Amount (₹)</label>
-                <input type="number" step="0.01" value={expenseData.amount} onChange={e => setExpenseData({...expenseData, amount: e.target.value})} className="input-field" placeholder="0.00" required />
-              </div>
-              <div className="input-group" style={{ flex: '1 1 120px' }}>
-                <label className="input-label">Date</label>
-                <input type="date" value={expenseData.date} onChange={e => setExpenseData({...expenseData, date: e.target.value})} className="input-field" required />
-              </div>
-              <div className="input-group" style={{ flex: '1 1 120px' }}>
-                <label className="input-label">Category</label>
-                <select value={expenseData.category} onChange={e => setExpenseData({...expenseData, category: e.target.value})} className="input-field">
-                  {expenseCategories.map(cat => <option key={cat} value={cat} style={{ background: 'var(--bg-dark)' }}>{cat}</option>)}
-                </select>
-              </div>
-              <div className="input-group" style={{ flex: '1 1 120px' }}>
-                <label className="input-label">Payment Mode</label>
-                <select value={expenseData.paymentMethod} onChange={e => setExpenseData({...expenseData, paymentMethod: e.target.value})} className="input-field">
-                  {paymentMethods.map(method => <option key={method} value={method} style={{ background: 'var(--bg-dark)' }}>{method}</option>)}
-                </select>
-              </div>
-            </div>
-            <button type="submit" className="btn" style={{ width: '100%', background: 'rgba(239, 68, 68, 0.2)', color: 'var(--danger)', border: '1px solid var(--danger)', marginTop: '0.5rem' }}>
-              <Plus size={18} style={{ marginRight: '0.5rem' }} /> Add Expense
-            </button>
-          </form>
-        </div>
-
+    <div>
+      <div className="top">
+        <div><div className="kicker">Ledger</div><h1>Transactions</h1><p>Every rupee in and out — one clean line at a time.</p></div>
       </div>
 
-      {/* Transactions List Below */}
-      <div className="glass" style={{ padding: '1.5rem' }}>
-        <h3 className="heading-md">Recent Transactions</h3>
-        
-        {transactions.length === 0 ? (
-          <p className="text-muted" style={{ textAlign: 'center', margin: '2rem 0' }}>No transactions recorded yet. Add some to see your charts!</p>
+      {error && <div className="alert alert-error" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
+
+      <div className="sum-strip">
+        <div className="sum"><Tile tone="leaf" size={34}><TrendingUp size={16} /></Tile><div><small>Income this month</small><b className="c-in">{fmtINR(totals.income)}</b></div></div>
+        <div className="sum"><Tile tone="coral" size={34}><TrendingDown size={16} /></Tile><div><small>Expenses this month</small><b className="c-out">{fmtINR(totals.expense)}</b></div></div>
+        <div className="sum"><Tile tone="amber" size={34}><Wallet size={16} /></Tile><div><small>Net this month</small><b>{fmtINR(totals.net)}</b></div></div>
+      </div>
+
+      <div className="two-col">
+        <div className="card form-card tint-leaf">
+          <h3><Tile tone="leaf" size={38}><TrendingUp size={19} /></Tile>Add income</h3>
+          <form className="form-grid" onSubmit={(e) => submit(e, 'income')}>
+            <div className="field full"><label htmlFor="inc-title">Title</label><input id="inc-title" className="input" value={income.title} onChange={(e) => setIncome({ ...income, title: e.target.value })} placeholder="e.g. Monthly salary" maxLength={120} required /></div>
+            <div className="field"><label htmlFor="inc-amt">Amount (₹)</label><AmountInput id="inc-amt" value={income.amount} onChange={(v) => setIncome({ ...income, amount: v })} /></div>
+            <div className="field"><label htmlFor="inc-date">Date</label><input id="inc-date" className="input" type="date" value={income.date} onChange={(e) => setIncome({ ...income, date: e.target.value })} required /></div>
+            <div className="field"><label htmlFor="inc-cat">Category</label><select id="inc-cat" className="input" value={income.category} onChange={(e) => setIncome({ ...income, category: e.target.value })}>{INCOME_CATEGORIES.map((c) => <option key={c.slug} value={c.slug}>{c.label}</option>)}</select></div>
+            <div className="field"><label htmlFor="inc-pm">Payment mode</label><select id="inc-pm" className="input" value={income.paymentMethod} onChange={(e) => setIncome({ ...income, paymentMethod: e.target.value })}>{PAYMENT_METHODS.map((m) => <option key={m}>{m}</option>)}</select></div>
+            <button className="btn btn-forest full" disabled={busy === 'income'}><Plus size={16} />{busy === 'income' ? 'Adding…' : 'Add income'}</button>
+          </form>
+        </div>
+
+        <div className="card form-card tint-coral">
+          <h3><Tile tone="coral" size={38}><TrendingDown size={19} /></Tile>Add expense</h3>
+          <form className="form-grid" onSubmit={(e) => submit(e, 'expense')}>
+            <div className="field full"><label htmlFor="exp-title">Title</label><input id="exp-title" className="input" value={expense.title} onChange={(e) => setExpense({ ...expense, title: e.target.value })} placeholder="e.g. Groceries" maxLength={120} required /></div>
+            <div className="field"><label htmlFor="exp-amt">Amount (₹)</label><AmountInput id="exp-amt" value={expense.amount} onChange={(v) => setExpense({ ...expense, amount: v })} /></div>
+            <div className="field"><label htmlFor="exp-date">Date</label><input id="exp-date" className="input" type="date" value={expense.date} onChange={(e) => setExpense({ ...expense, date: e.target.value })} required /></div>
+            <div className="field"><label htmlFor="exp-cat">Category</label><select id="exp-cat" className="input" value={expense.category} onChange={(e) => setExpense({ ...expense, category: e.target.value })}>{EXPENSE_CATEGORIES.map((c) => <option key={c.slug} value={c.slug}>{c.label}</option>)}</select></div>
+            <div className="field"><label htmlFor="exp-pm">Payment mode</label><select id="exp-pm" className="input" value={expense.paymentMethod} onChange={(e) => setExpense({ ...expense, paymentMethod: e.target.value })}>{PAYMENT_METHODS.map((m) => <option key={m}>{m}</option>)}</select></div>
+            <button className="btn btn-amber full" disabled={busy === 'expense'}><Plus size={16} />{busy === 'expense' ? 'Adding…' : 'Add expense'}</button>
+          </form>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+          <div><h3>All transactions</h3><div className="sub">{txs.length} record{txs.length === 1 ? '' : 's'}</div></div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div className="input-wrap" style={{ width: 210 }}><Search size={17} /><input className="input" placeholder="Search ledger..." value={query} onChange={(e) => setQuery(e.target.value)} style={{ paddingTop: 8, paddingBottom: 8 }} aria-label="Search transactions" /></div>
+            <div className="seg">{[['all', 'All'], ['income', 'Income'], ['expense', 'Expense']].map(([k, l]) => <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}</button>)}</div>
+          </div>
+        </div>
+
+        {loading ? (
+          <div style={{ display: 'grid', gap: 10 }}>{[1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: 56 }} />)}</div>
+        ) : visible.length === 0 ? (
+          <Empty icon={<Utensils size={24} />} title={txs.length === 0 ? 'No transactions yet' : 'Nothing matches'}>
+            {txs.length === 0 ? 'Add your first income or expense above to start your ledger.' : 'Try a different search or filter.'}
+          </Empty>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginTop: '1.5rem' }}>
-            {transactions.map(t => (
-              <div key={t.id} style={{ 
-                display: 'flex', justifyContent: 'space-between', alignItems: 'center', 
-                padding: '1rem', background: 'var(--list-item-bg)', borderRadius: '8px',
-                border: '1px solid var(--border-color)',
-                transition: 'background 0.3s ease'
-              }}>
-                <div>
-                  <h4 style={{ margin: '0 0 0.25rem 0' }}>{t.title}</h4>
-                  <div style={{ display: 'flex', gap: '1rem', fontSize: '0.85rem', alignItems: 'center' }} className="text-muted">
-                    <span>{t.category}</span>
-                    <span>{new Date(t.date).toLocaleDateString()}</span>
-                    {t.paymentMethod && (
-                      <span style={{ background: 'var(--bg-dark)', padding: '2px 8px', borderRadius: '12px', fontSize: '0.75rem', border: '1px solid var(--border-color)' }}>
-                        {t.paymentMethod}
-                      </span>
-                    )}
-                  </div>
+          <div className="ledger">
+            {visible.map((t) => {
+              const cat = getCategory(t.category); const Icon = cat.icon;
+              return (
+                <div className="lrow" key={t.id}>
+                  <Tile tone={t.type === 'income' ? 'leaf' : cat.tone} size={40}><Icon size={19} /></Tile>
+                  <div className="meta"><b>{t.title}</b><small>{cat.label} · {t.paymentMethod} · {fmtDate(t.date)}</small></div>
+                  <span className={`amt ${t.type === 'income' ? 'in' : 'out'}`}>{t.type === 'income' ? '+' : '−'}{fmtINR(t.amountCents)}</span>
+                  <button className="ic-btn" onClick={() => setDeleteTarget(t)} aria-label={`Delete ${t.title}`}><Trash2 size={16} /></button>
                 </div>
-                
-                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                  <span style={{ 
-                    fontWeight: 600, 
-                    color: t.type === 'income' ? 'var(--success)' : 'var(--danger)' 
-                  }}>
-                    {t.type === 'income' ? '+' : '-'}₹{t.amount.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}
-                  </span>
-                  <button 
-                    onClick={() => setDeleteModal({ show: true, id: t.id })} 
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)' }}
-                    title="Delete"
-                  >
-                    <Trash2 size={18} />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
 
+      {deleteTarget && (
+        <Modal title="Delete transaction?" onClose={() => setDeleteTarget(null)}>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start', marginBottom: 16 }}>
+            <Tile tone="coral" size={42}><AlertTriangle size={20} /></Tile>
+            <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5, color: 'var(--ink-2)' }}>
+              Remove <b style={{ color: 'var(--ink)' }}>{deleteTarget.title}</b> ({deleteTarget.type === 'income' ? '+' : '−'}{fmtINR(deleteTarget.amountCents)}) from your ledger? This cannot be undone.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button className="btn btn-ghost" style={{ flex: 1 }} onClick={() => setDeleteTarget(null)}>Cancel</button>
+            <button className="btn btn-danger" style={{ flex: 1 }} onClick={confirmDelete}>Yes, delete</button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
-}
+};
 
 export default Transactions;
